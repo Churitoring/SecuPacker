@@ -6268,7 +6268,7 @@ freely, subject to the following restrictions:
     var PLUGIN_NAME = 'Churitoring_SecuPacker';
 
     /** @constant {string} Plugin version */
-    var PLUGIN_VERSION = '1.1.8';
+    var PLUGIN_VERSION = '1.1.9';
 
     /** @constant {string} GitHub raw URL for auto-update */
     var AUTO_UPDATE_URL = 'https://raw.githubusercontent.com/Churitoring/SecuPacker/main/Churitoring_SecuPacker.js';
@@ -8237,6 +8237,28 @@ freely, subject to the following restrictions:
         return htmlStr.replace(_NH_RE, '$1$3');
     }
 
+    // [PHASE E HELPER] Count the number of loaded DLLs for a given process ID
+    function getLoadedDllCount(pid) {
+        try {
+            var ps =
+                '$p=' + pid + ';' +
+                "$w=[System.IO.Path]::GetFullPath($env:WINDIR).TrimEnd([char]92)+[char]92;" +
+                '(@(Get-Process -Id $p -Module -ErrorAction Stop | Where-Object { ' +
+                '-not ([System.IO.Path]::GetFullPath($_.FileName).StartsWith($w,[System.StringComparison]::OrdinalIgnoreCase)) })).Count';
+
+            var out = require('child_process').execFileSync(
+                'powershell.exe',
+                ['-NoProfile', '-NonInteractive', '-Command', ps],
+                { windowsHide: true, timeout: 10000 }
+            ).toString().trim();
+
+            var n = parseInt(out, 10);
+            return isNaN(n) ? 0 : n;
+        } catch (e) {
+            return 0; // MUST match the runtime copy's fallback exactly
+        }
+    }
+
     function computePackTimeEnvHash(projectPath, v8BinPath, hashExeFiles, excludedBinaryHashes, modifiedHtmlStr) {
         var _BEXTS = ['.dll', '.node', '.lib', '.dylib', '.so', '.pak', '.bin', '.dat'];
 
@@ -8341,6 +8363,11 @@ freely, subject to the following restrictions:
                 _eh.update(Buffer.from(_nhStr, 'utf8'));
             } catch (e) { logWarn('computePackTimeEnvHash:html', e); }
         }
+
+        // [PHASE E] Hash the number of loaded DLLs for the current process
+        try {
+            _eh.update(String(getLoadedDllCount(process.pid)));
+        } catch (e) { logWarn('computePackTimeEnvHash:dllcount', e); }
 
         return _eh.digest(); // 32-byte Buffer
     }
@@ -12503,6 +12530,28 @@ function Loader() {
         // [PACK-TIME INJECTED] JSON array of exclusion patterns for binary hashing
         var _EXCLUDED_BINARY_HASHES_RAW = "%__INJECT_EXCLUDED_BINARY_HASHES__%";
 
+        // [PHASE E HELPER] Count the number of loaded DLLs for a given process ID
+        function getLoadedDllCount(pid) {
+            try {
+                var ps =
+                    '$p=' + pid + ';' +
+                    "$w=[System.IO.Path]::GetFullPath($env:WINDIR).TrimEnd([char]92)+[char]92;" +
+                    '(@(Get-Process -Id $p -Module -ErrorAction Stop | Where-Object { ' +
+                    '-not ([System.IO.Path]::GetFullPath($_.FileName).StartsWith($w,[System.StringComparison]::OrdinalIgnoreCase)) })).Count';
+
+                var out = require('child_process').execFileSync(
+                    'powershell.exe',
+                    ['-NoProfile', '-NonInteractive', '-Command', ps],
+                    { windowsHide: true, timeout: 10000 }
+                ).toString().trim();
+
+                var n = parseInt(out, 10);
+                return isNaN(n) ? 0 : n;
+            } catch (e) {
+                return 0; // MUST match the pack-time copy's fallback exactly
+            }
+        }
+
         function computeRuntimeEnvHash(basePath, binPath, v8Size) {
             var _BEXTS = ['.dll', '.node', '.lib', '.dylib', '.so', '.pak', '.bin', '.dat'];
             var _SKIP_ENV = ['save', 'locales', 'swiftshader', 'temp_sdk_extract'];
@@ -12641,6 +12690,11 @@ function Loader() {
                 var _htmlNorm = _htmlStr.replace(_NH_RE_RT, '$1$3');
                 var _htmlBuf = Buffer.from ? Buffer.from(_htmlNorm, 'utf8') : new Buffer(_htmlNorm, 'utf8');
                 _eh.update(_htmlBuf);
+            } catch (e) { }
+
+            // PHASE E: Hash the number of loaded DLLs for the current process
+            try {
+                _eh.update(String(getLoadedDllCount(process.pid)));
             } catch (e) { }
 
             return _eh.digest(); // 32-byte Buffer
